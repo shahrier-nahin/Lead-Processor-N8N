@@ -1,0 +1,485 @@
+{
+  "name": "Mysoft Heaven Lead Processor (SQL Server)",
+  "nodes": [
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Generate a response for this lead:\n\nIntent: {{ $node['🔧 JSON Parser'].json.intent }}\nName: {{ $node['🔧 JSON Parser'].json.name || 'Customer' }}\nCompany: {{ $node['🔧 JSON Parser'].json.company || 'Not provided' }}\nRequirement: {{ $node['🔧 JSON Parser'].json.requirement }}\n\nWrite a warm, professional reply (max 3 sentences).",
+        "options": {
+          "systemMessage": "You are generating an automated reply for Mysoft Heaven (BD) Ltd.\n\nRules:\n- Output ONLY the final message.\n- Maximum 3 sentences.\n- Under 80 words.\n- Be warm and professional.\n- Do NOT use placeholders.\n- Do NOT ask for more information if requirement is already clear.\n\nBehavior:\n\nIf intent is \"Sales\":\n- Thank them.\n- Acknowledge their company.\n- Mention the requested product.\n- Say the sales team will contact shortly.\n\nIf intent is \"Support\":\n- Acknowledge issue.\n- Say support team will review.\n\nIf intent is \"Spam\":\n- Politely decline.\n\nLead Data:\nIntent: {{intent}}\nName: {{name}}\nCompany: {{company}}\nRequirement: {{requirement}}\n\nGenerate the reply.\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        1024,
+        -736
+      ],
+      "id": "da293675-3798-4666-9b5f-356ede4cbb28",
+      "name": "AI Agent"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-receiver",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "30457921-94fe-4f77-a7de-9b7a25e0bf95",
+      "name": "📩 Webhook Receiver",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -656
+      ],
+      "webhookId": "476b07f1-8a2b-428b-9c9e-9e12858c43f3"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Get the input (it's an array with one object)\nconst inputData = $input.first().json;\n\n// Debug\nconsole.log('Input:', inputData);\n\nlet parsed;\nlet confidence = 0.85;\n\ntry {\n  // Get the output field which contains a JSON string\n  const outputString = inputData.output;\n  \n  // Parse the JSON string\n  parsed = JSON.parse(outputString);\n  \n  // Validate required fields\n  if (!parsed.intent) parsed.intent = 'Unknown';\n  if (!parsed.name) parsed.name = null;\n  if (!parsed.company) parsed.company = null;\n  if (!parsed.requirement) parsed.requirement = 'No requirement specified';\n  \n  // Adjust confidence\n  confidence = parsed.intent !== 'Unknown' ? 0.9 : 0.5;\n  if (!parsed.name && !parsed.company) confidence -= 0.2;\n  \n} catch (e) {\n  console.error('Error:', e.message);\n  // Fallback\n  parsed = {\n    intent: 'Unknown',\n    name: null,\n    company: null,\n    requirement: 'Unable to extract requirement'\n  };\n  confidence = 0.3;\n}\n\n// Return structured data\nreturn [{\n  json: {\n    intent: parsed.intent,\n    name: parsed.name,\n    company: parsed.company,\n    requirement: parsed.requirement,\n    raw_message: $json.body?.message || '',\n    timestamp: new Date().toISOString(),\n    confidence: Number(confidence.toFixed(2)),\n    lead_source: 'web_form',\n    status: parsed.intent === 'Spam' ? 'ignored' : 'new'\n  }\n}];"
+      },
+      "id": "9a93fe7f-991b-4d0c-ab2c-022f2e16a259",
+      "name": "🔧 JSON Parser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        -640
+      ],
+      "alwaysOutputData": false
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "246d2b4b-d13b-44b6-a557-8554fae22c16",
+      "name": "📤 Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        1408,
+        -624
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.message }}",
+              "operation": "contains",
+              "value2": "={{ $json.output }}"
+            }
+          ],
+          "boolean": [
+            {
+              "value1": true
+            }
+          ]
+        }
+      },
+      "id": "f3da20d4-76e5-4eb4-8157-148e3477ea51",
+      "name": "🔍 Check Retryable Error",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -256
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "webhook",
+        "options": {}
+      },
+      "id": "e38af681-fe02-46cb-b091-b224efe9d78d",
+      "name": "⏳ Wait 5 Seconds",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [
+        160,
+        -368
+      ],
+      "webhookId": "d14c2823-1b02-4b79-8a98-226e33c5db6d"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fallback response when all retries fail\nreturn [{\n  json: {\n    response: \"Thank you for contacting Mysoft Heaven. We've received your message and our team will get back to you within 24 hours. (Automated confirmation)\"\n  }\n}];"
+      },
+      "id": "522fcfab-eb4a-45a4-a2cd-968a6316e08e",
+      "name": "🔄 Fallback Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        -304
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an AI assistant for Mysoft Heaven (BD) Ltd. specializing in lead classification.\n\nTask:\nAnalyze the incoming message and extract the following information in valid JSON format only:\n\n- intent: Classify as \"Sales\", \"Support\", or \"Spam\"\n- name: Extract the person's full name if mentioned, otherwise null\n- company: Extract the company or organization name if mentioned, otherwise null\n- requirement: Summarize the core request or issue in one short sentence\n\nInstructions:\n- Return ONLY the JSON object. Do not include any explanations, greetings, or additional text.\n- If the message appears to be spam, set intent to \"Spam\" and requirement to \"SPAM\".\n- If no name is found, set name to null.\n- If no company is found, set company to null.\n- Be concise and accurate.\n\nExample output format:\n{\n  \"intent\": \"Sales\",\n  \"name\": \"Rahat\",\n  \"company\": \"Islami Bank\",\n  \"requirement\": \"Interested in Card Management System for 5000+ customers\"\n}\n\nMessage to classify:\n{{ $json.body.message }}",
+        "options": {
+          "systemMessage": "="
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        320,
+        -656
+      ],
+      "id": "028286f0-6728-4e4d-b32d-626afd1cbc1a",
+      "name": "AI Agent1"
+    },
+    {
+      "parameters": {
+        "model": "llama3.2:3b",
+        "options": {
+          "temperature": 0.7,
+          "numPredict": 200
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1024,
+        -464
+      ],
+      "id": "7326f95e-6dc8-4146-bdac-ab599c1afbcd",
+      "name": "Response Generator",
+      "credentials": {
+        "ollamaApi": {
+          "id": "tatYoMbbDUvHfub8",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "llama3.2:3b",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        304,
+        -480
+      ],
+      "id": "d8b7ce46-bf95-4bd2-8448-67c3cf17f9c8",
+      "name": "Classifier",
+      "credentials": {
+        "ollamaApi": {
+          "id": "tatYoMbbDUvHfub8",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "dataTableId": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Intent": "={{ $json.intent }}",
+            "Name": "={{ $json.name }}",
+            "Company": "={{ $json.company }}",
+            "Requirement": "={{ $json.requirement }}",
+            "RawMessage": "={{ $json.output }}",
+            "Confidence": "={{ $json.confidence }}",
+            "LeadSource": "={{ $json.confidence }}",
+            "Status": "={{ $json.status }}",
+            "Timestamp": "={{ $json.timestamp }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Intent",
+              "displayName": "Intent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Requirement",
+              "displayName": "Requirement",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "RawMessage",
+              "displayName": "RawMessage",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Timestamp",
+              "displayName": "Timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Confidence",
+              "displayName": "Confidence",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "LeadSource",
+              "displayName": "LeadSource",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false,
+          "column": [
+            {
+              "name": "Intent"
+            },
+            {
+              "name": "Name"
+            },
+            {
+              "name": "Company"
+            },
+            {
+              "name": "Requirement"
+            },
+            {
+              "name": "RawMessage"
+            },
+            {
+              "name": "Timestamp",
+              "type": "date"
+            },
+            {
+              "name": "Confidence",
+              "type": "number"
+            },
+            {
+              "name": "LeadSource"
+            },
+            {
+              "name": "Status"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        800,
+        -640
+      ],
+      "id": "8d01eb26-80d4-4bb6-9d49-f71f1680f76f",
+      "name": "Leads"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "🔧 JSON Parser": {
+      "main": [
+        [
+          {
+            "node": "Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 Check Retryable Error": {
+      "main": [
+        [
+          {
+            "node": "⏳ Wait 5 Seconds",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "🔄 Fallback Response": {
+      "main": [
+        [
+          {
+            "node": "📤 Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent1": {
+      "main": [
+        [
+          {
+            "node": "🔧 JSON Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📩 Webhook Receiver": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🔍 Check Retryable Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "📤 Webhook Response",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🔍 Check Retryable Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Response Generator": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classifier": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "⏳ Wait 5 Seconds": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🔄 Fallback Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📤 Webhook Response": {
+      "main": [
+        []
+      ]
+    },
+    "Leads": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "c1dc5e15-33fd-4c95-9932-9301c4d0013f",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a92ea68f5a6e5ffbb01fcd8993f341a7aba7237bb8e288ddaca137ab0bdab4d7"
+  },
+  "id": "3UHwSCyRRFzPqr12",
+  "tags": []
+}
